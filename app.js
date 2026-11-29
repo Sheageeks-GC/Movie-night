@@ -57,15 +57,64 @@ function poster(p, size = "w185") { return p ? `${IMG}${size}${p}` : ""; }
 
 function ticket(c, opts = {}) {
   const reason = opts.reason ?? c.reason;
-  const stub = opts.stub === false ? "" : opts.stubHtml ?? `<button class="stub ${c.on_list ? "on" : ""}" data-addlist="${c.id}" data-title="${esc(c.title)}">${c.on_list ? "✓ On list" : "+ List"}</button>`;
-  return `<div class="ticket">
-    <a class="poster" href="#/movie/${c.id}" aria-hidden="true" tabindex="-1" style="${c.poster ? `background-image:url('${poster(c.poster, "w92")}')` : ""}"></a>
+  const addBtn = opts.addHtml ?? `<button class="stub-btn ${c.on_list ? "on" : ""}" data-addlist="${c.id}" data-title="${esc(c.title)}">${c.on_list ? "✓ On list" : "+ List"}</button>`;
+  const stub = opts.stub === false ? "" : opts.stubHtml ?? `<div class="stub stub2">${addBtn}${seenButton(c)}</div>`;
+  return `<div class="ticket" data-ticket="${c.id}">
+    <a class="poster" href="#/movie/${c.id}" aria-hidden="true" tabindex="-1">${c.poster ? `<img src="${poster(c.poster, "w154")}" alt="" loading="lazy">` : `<span class="noposter"></span>`}</a>
     <a class="body" href="#/movie/${c.id}">
       <span class="t">${esc(c.title)}</span>
       <span class="m">${esc(meta(c))}</span>
       <span class="m">${esc(c.where)}${c.kid_friendly ? " · Kid-friendly" : ""}${opts.extraMeta ? ` · ${esc(opts.extraMeta)}` : ""}</span>
+      <span class="m seenline">${esc(seenText(c.seen_by))}</span>
       ${reason ? `<span class="r">${esc(reason)}</span>` : ""}
     </a>${stub}</div>`;
+}
+function seenText(list) {
+  if (!list?.length) return "";
+  const names = list.map((n) => (n === S.me?.name ? "you" : n));
+  return `Seen by ${names.join(", ")}`;
+}
+function seenButton(c) {
+  const mine = (c.seen_by ?? []).includes(S.me?.name);
+  return `<button class="stub-btn ${mine ? "on" : ""}" data-seenit="${c.id}" data-title="${esc(c.title)}">${mine ? "✓ Seen" : "Seen it"}</button>`;
+}
+
+// "Who's seen it?" sheet. Marks the movie seen for everyone picked.
+function openSeenSheet(tmdbId, title, already = [], onDone) {
+  const picked = new Set([S.me.id]);
+  for (const p of S.people) if (already.includes(p.name)) picked.add(p.id);
+  const bg = document.createElement("div");
+  bg.className = "sheet-bg";
+  const render = () => {
+    const all = S.people.every((p) => picked.has(p.id));
+    bg.innerHTML = `<div class="sheet" role="dialog" aria-label="Who's seen it">
+      <h2>Who's seen “${esc(title)}”?</h2>
+      <p class="sub" style="font-size:14px">It stops showing up as a suggestion for them, and everyone can see who's watched it.</p>
+      <div class="wrap">${S.people.map((p) => `<button class="chip ${picked.has(p.id) ? "on" : ""}" data-pp="${p.id}" aria-pressed="${picked.has(p.id)}">${picked.has(p.id) ? "✓ " : ""}${esc(p.id === S.me.id ? "Me" : p.name)}</button>`).join("")}</div>
+      <button class="btn" data-all>${all ? "Just me" : "Everyone's seen it"}</button>
+      <button class="btn primary" data-save>SAVE</button>
+      <button class="btn" data-close>Cancel</button></div>`;
+  };
+  render();
+  document.body.appendChild(bg);
+  bg.addEventListener("click", async (e) => {
+    const pp = e.target.closest("[data-pp]");
+    if (pp) { picked.has(pp.dataset.pp) ? picked.delete(pp.dataset.pp) : picked.add(pp.dataset.pp); return render(); }
+    if (e.target.closest("[data-all]")) {
+      const all = S.people.every((p) => picked.has(p.id));
+      picked.clear(); if (all) picked.add(S.me.id); else S.people.forEach((p) => picked.add(p.id));
+      return render();
+    }
+    if (e.target.closest("[data-save]")) {
+      try {
+        await api("seen_mark", { id: tmdbId, person_ids: [...picked] });
+        const names = S.people.filter((p) => picked.has(p.id)).map((p) => p.name);
+        bg.remove(); toast("Marked as seen"); onDone?.([...new Set([...already, ...names])]);
+      } catch (err) { showError(err); }
+      return;
+    }
+    if (e.target === bg || e.target.closest("[data-close]")) bg.remove();
+  });
 }
 
 // List picker: which list should this movie go on?
@@ -102,6 +151,19 @@ async function openListPicker(tmdbId, title, onDone) {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-back]");
   if (b) { e.preventDefault(); history.length > 1 ? history.back() : (location.hash = "#/"); return; }
+  const seen = e.target.closest("[data-seenit]");
+  if (seen) {
+    e.preventDefault();
+    const t = seen.closest("[data-ticket]");
+    const line = t?.querySelector(".seenline");
+    const already = (line?.textContent || "").replace(/^Seen by /, "").split(", ").filter(Boolean).map((n) => (n === "you" ? S.me.name : n));
+    openSeenSheet(Number(seen.dataset.seenit), seen.dataset.title, already, (names) => {
+      if (t && t.closest("[data-hide-seen]")) { t.remove(); return; }
+      if (line) line.textContent = seenText(names);
+      if (names.includes(S.me.name)) { seen.classList.add("on"); seen.textContent = "✓ Seen"; }
+    });
+    return;
+  }
   const add = e.target.closest("[data-addlist]");
   if (add) {
     e.preventDefault();
@@ -277,7 +339,7 @@ async function viewMovie(id) {
         <button class="btn ${m.seen_by_me ? "on" : ""}" data-seen aria-pressed="${m.seen_by_me}">${m.seen_by_me ? "✓ I've seen it" : "I've seen it"}</button>
         <button class="btn" data-addlist="${m.id}" data-title="${esc(m.title)}">${m.lists.some((l) => l.on) ? "✓ On a list" : "+ Add to a list"}</button>
       </div>
-      ${m.seen_by.length ? `<div class="sub" style="margin-top:-6px">Also seen it: ${esc(m.seen_by.join(", "))}</div>` : ""}
+      <div class="row" style="justify-content:space-between;margin-top:-6px"><span class="sub">${m.seen_by.length ? `Also seen it: ${esc(m.seen_by.join(", "))}` : "Nobody else has marked it seen."}</span><button class="btn link" data-seen-others>Who else?</button></div>
       <a class="btn primary" href="#/rate/${m.id}">${m.my_rating ? `YOU GAVE IT ${m.my_rating.stars} ★ · EDIT` : "RATE IT"}</a>
       ${m.overview ? `<p style="margin:0;line-height:1.5">${esc(m.overview)}</p>` : ""}
       <section class="stack" style="gap:0">
@@ -293,6 +355,11 @@ async function viewMovie(id) {
     if (e.target.closest("[data-trailer]")) {
       const box = e.target.closest("[data-trailer]");
       box.outerHTML = `<div class="trailer"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(m.trailer)}?autoplay=1&rel=0" title="Trailer for ${esc(m.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
+      return;
+    }
+    if (e.target.closest("[data-seen-others]")) {
+      const already = [...m.seen_by, ...(m.seen_by_me ? [S.me.name] : [])];
+      openSeenSheet(m.id, m.title, already, (names) => { m.seen_by = names.filter((n) => n !== S.me.name); m.seen_by_me = names.includes(S.me.name); draw(); });
       return;
     }
     if (e.target.closest("[data-seen]")) {
@@ -386,11 +453,11 @@ async function viewLists(listId) {
       </form>
       <section class="stack" style="gap:0">
         <h2 style="margin-bottom:4px">On this list · ${items.length}</h2>
-        ${items.length ? items.map((c) => `<div class="line"><a class="grow" href="#/movie/${c.id}"><span class="name">${esc(c.title)}</span><span class="meta">${esc([c.year, c.cert, c.where].filter(Boolean).join(" · "))}${c.seen ? " · seen" : ""}${c.added_by && c.added_by !== S.me.name ? ` · added by ${esc(c.added_by)}` : ""}</span></a><button class="x" data-remove="${c.id}" aria-label="Remove ${esc(c.title)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join("") : `<div class="empty">Nothing here yet. Search above, or add from the suggestions below.</div>`}
+        ${items.length ? items.map((c) => `<div class="line"><a class="grow" href="#/movie/${c.id}"><span class="name">${esc(c.title)}</span><span class="meta">${esc([c.year, c.cert, c.where].filter(Boolean).join(" · "))}${c.added_by && c.added_by !== S.me.name ? ` · added by ${esc(c.added_by)}` : ""}</span>${c.seen_by?.length ? `<span class="meta" style="color:var(--gold)">${esc(seenText(c.seen_by))}</span>` : ""}</a><button class="btn" style="min-height:40px;padding:0 10px;font-size:14px" data-item-seen="${c.id}" data-title="${esc(c.title)}">${(c.seen_by ?? []).includes(S.me.name) ? "✓ Seen" : "Seen it"}</button><button class="x" data-remove="${c.id}" aria-label="Remove ${esc(c.title)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join("") : `<div class="empty">Nothing here yet. Search above, or add from the suggestions below.</div>`}
       </section>
       <section class="stack">
         <h2>Suggested for ${esc(cur.is_family || !cur.watching_with.length ? "this list" : `you and ${cur.watching_with.map((w) => w.name).join(" & ")}`)}</h2>
-        ${suggest === null ? `<div class="loading">Finding suggestions…</div>` : suggest.suggestions.length ? suggest.suggestions.map((c) => ticket(c, { stubHtml: `<button class="stub" data-suggest-add="${c.id}">+ Add</button>` })).join("") : `<div class="empty">Add a few movies you both like, or set what this list leans toward, and suggestions show up here.</div>`}
+        ${suggest === null ? `<div class="loading">Finding suggestions…</div>` : suggest.suggestions.length ? `<div class="stack" data-hide-seen>${suggest.suggestions.map((c) => ticket(c, { addHtml: `<button class="stub-btn" data-suggest-add="${c.id}">+ Add</button>` })).join("")}</div>` : `<div class="empty">Add a few movies you both like, or set what this list leans toward, and suggestions show up here.</div>`}
         ${suggest?.kid_only ? `<p class="sub" style="font-size:14px">Only kid-friendly movies, since a kid is on this list.</p>` : ""}
       </section>
     `, "#/lists");
@@ -421,6 +488,12 @@ async function viewLists(listId) {
         results = []; if (suggest) suggest.suggestions = suggest.suggestions.filter((s) => s.id !== id);
         await loadItems(); draw(); toast("Added");
       } catch (err) { showError(err); }
+      return;
+    }
+    const is = e.target.closest("[data-item-seen]");
+    if (is) {
+      const it = items.find((i) => i.id === Number(is.dataset.itemSeen));
+      openSeenSheet(it.id, it.title, it.seen_by ?? [], (names) => { it.seen_by = names; draw(); });
       return;
     }
     const r = e.target.closest("[data-remove]");

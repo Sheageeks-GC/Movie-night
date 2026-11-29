@@ -206,6 +206,14 @@ async function seenBy(personIds: string[]) {
   return new Set((data ?? []).map((r) => r.tmdb_id as number));
 }
 
+async function seenNames(ids: number[]) {
+  const names = await nameMap();
+  const { data } = await db.from("mn_seen").select("tmdb_id, person_id").in("tmdb_id", ids.length ? ids : [0]);
+  const out = new Map<number, string[]>();
+  for (const r of data ?? []) out.set(r.tmdb_id, [...(out.get(r.tmdb_id) ?? []), names.get(r.person_id) ?? ""].filter(Boolean));
+  return out;
+}
+
 function leanMatches(m: Movie, l: { lean_after: number | null; lean_before: number | null; lean_genres: number[] }) {
   const y = parseInt(m.year || "0");
   if (l.lean_after && y && y < l.lean_after) return false;
@@ -373,6 +381,7 @@ async function cardsFromIds(me: Me, ids: number[], opts: { kid?: boolean; unseen
   const seen = opts.unseen ? await seenBy([me.id]) : new Set<number>();
   const list = ids.map((id) => movies.get(id)).filter(Boolean) as Movie[];
   const reasons = await reasonsFor(me, list);
+  const seenMap = await seenNames(ids);
   const { data: mine } = await db.from("mn_list_item").select("tmdb_id, list_id, mn_list!inner(owner_id, watching_with)").in("tmdb_id", ids.length ? ids : [0]);
   const onMy = new Set<number>();
   // deno-lint-ignore no-explicit-any
@@ -382,7 +391,7 @@ async function cardsFromIds(me: Me, ids: number[], opts: { kid?: boolean; unseen
     if (opts.unseen && seen.has(m.id)) continue;
     if (opts.services && !m.where.ours) continue;
     if (opts.short && m.runtime && m.runtime > 120) continue;
-    const c = card(m, kid, { reason: reasons.get(m.id) ?? null, on_list: onMy.has(m.id) });
+    const c = card(m, kid, { reason: reasons.get(m.id) ?? null, on_list: onMy.has(m.id), seen_by: seenMap.get(m.id) ?? [] });
     if (opts.kid && c.kid_friendly !== true) continue;
     out.push(c);
     if (out.length >= limit) break;
@@ -559,6 +568,14 @@ async function handle(req: Request) {
       else await db.from("mn_seen").delete().eq("person_id", me.id).eq("tmdb_id", body.id);
       return { ok: true };
 
+    case "seen_mark": {
+      const ids: string[] = Array.isArray(body.person_ids) && body.person_ids.length ? body.person_ids : [me.id];
+      const { data: ok } = await db.from("mn_person").select("id").in("id", ids).eq("approved", true);
+      const rows = (ok ?? []).map((p) => ({ person_id: p.id, tmdb_id: Number(body.id) }));
+      if (rows.length) await db.from("mn_seen").upsert(rows);
+      return { ok: true, count: rows.length };
+    }
+
     case "kid_set": {
       if (!me.is_admin) fail(403, "Only Dad can change that.");
       if (body.value === null) await db.from("mn_kid_override").delete().eq("tmdb_id", body.id);
@@ -575,10 +592,11 @@ async function handle(req: Request) {
       const kid = await kidMap(ids);
       const names = await nameMap();
       const seen = await seenBy([l.owner_id, ...(l.watching_with ?? [])]);
+      const sn = await seenNames(ids);
       return {
         list: (await myLists(me)).find((x) => x.id === body.id),
         items: (items ?? []).map((i) => movies.get(i.tmdb_id) && card(movies.get(i.tmdb_id)!, kid, {
-          added_by: names.get(i.added_by) ?? "", seen: seen.has(i.tmdb_id),
+          added_by: names.get(i.added_by) ?? "", seen: seen.has(i.tmdb_id), seen_by: sn.get(i.tmdb_id) ?? [],
         })).filter(Boolean),
       };
     }

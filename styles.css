@@ -50,7 +50,8 @@ label.field .input { letter-spacing: 0; font-weight: 400; }
 
 /* ticket cards */
 .ticket { display: flex; align-items: stretch; background: var(--cream); color: var(--ink); min-height: 72px; }
-.ticket .poster { width: 48px; flex: none; background: #d9cfbd center/cover no-repeat; }
+.ticket .poster { width: 68px; flex: none; padding: 8px 0 8px 8px; display: flex; align-items: center; }
+.ticket .poster img, .ticket .noposter { display: block; width: 60px; aspect-ratio: 2 / 3; object-fit: cover; background: #d9cfbd; }
 .ticket .body { flex: 1; min-width: 0; padding: 8px 12px; display: flex; flex-direction: column; gap: 1px; color: var(--ink); }
 .ticket .t { font-family: var(--display); font-size: 19px; letter-spacing: .5px; line-height: 1.15; text-transform: uppercase; overflow-wrap: anywhere; }
 .ticket .m { font-size: 14px; color: var(--muted-ink); }
@@ -101,3 +102,9 @@ nav.tabs a[aria-current="page"] { border-top-color: var(--gold); color: var(--go
 
 .line a.grow { color: var(--cream); }
 .top .btn { white-space: nowrap; flex: none; }
+.stub2 { display: flex; flex-direction: column; padding: 0; }
+.stub-btn { flex: 1; min-height: 44px; border: 0; background: transparent; color: var(--ink); font-weight: 700; font-size: 14px; padding: 0 4px; }
+.stub-btn + .stub-btn { border-top: 2px dashed var(--outline); }
+.stub-btn.on { background: var(--gold); }
+.seenline:empty { display: none; }
+.seenline { color: #7A5B00; font-weight: 600; }
