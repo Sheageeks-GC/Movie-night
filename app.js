@@ -712,6 +712,13 @@ async function route() {
       case "studio": return viewStudio(parts[1]);
       case "reviews": return viewReviews();
       case "vote": return viewVote();
+      case "settings": return viewSettings();
+      case "plan": return viewPlan();
+      case "night": return parts[2] === "post" ? viewNightPost(parts[1]) : viewNight(parts[1]);
+      case "group":
+        if (parts[1] === "new") return viewGroupEdit(null);
+        if (parts[2] === "edit") return viewGroupEdit(parts[1]);
+        return viewGroup(parts[1]);
       case "host": return viewHost();
       case "attendance": return viewAttendance(parts[1]);
       case "admin":

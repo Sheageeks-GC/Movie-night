@@ -2,6 +2,8 @@
 // Holds the TMDB key, checks PIN sessions, and reads/writes the mn_* tables.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { makeWeekend } from "./weekend.ts";
+import { makeSide } from "./side.ts";
+import { makePush } from "./push.ts";
 
 const db = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -501,13 +503,26 @@ async function tally() {
   return [...t.entries()].map(([id, count]) => ({ name: names.get(id), count })).sort((a, b) => b.count - a.count);
 }
 
-const weekend = makeWeekend({ db, fail, getMovies, kidMap, card, seenNames, nameMap, people, checkPin, hashPin });
+const push = makePush(db);
+const weekend = makeWeekend({ db, fail, getMovies, kidMap, card, seenNames, nameMap, people, checkPin, hashPin, push });
+const side = makeSide({ db, fail, getMovies, getMovie, kidMap, card, seenNames, nameMap, people, tmdb, cardsFromIds, push });
+
+// The 15-minute timer (pg_cron) calls this with the shared secret.
+async function tick(req: Request) {
+  const { data } = await db.from("mn_setting").select("value").eq("key", "cron_secret").maybeSingle();
+  if (!data?.value || req.headers.get("x-cron") !== data.value) fail(401, "Not allowed.");
+  const out: Record<string, string> = {};
+  try { await weekend.tick(); out.family = "ok"; } catch (e) { out.family = String(e); }
+  try { await side.tick(); out.side = "ok"; } catch (e) { out.side = String(e); }
+  return out;
+}
 
 // ---------- router ----------
 async function handle(req: Request) {
   const body = await req.json().catch(() => ({}));
   const a = body.action as string;
 
+  if (a === "tick") return await tick(req);
   if (a === "people") return { people: (await people()).map((p) => ({ id: p.id, name: p.name })) };
 
   if (a === "login") {
@@ -666,6 +681,8 @@ async function handle(req: Request) {
     case "reviews": return { results: await reviewsFeed(me, body.sort ?? "new"), tally: await tally() };
 
     default: {
+      const sideOut = await side.handle(a, body, me);
+      if (sideOut !== undefined) return sideOut;
       const out = await weekend(a, body, me, req);
       if (out === undefined) fail(400, "Unknown action.");
       return out;

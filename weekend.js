@@ -215,14 +215,16 @@ function moveCard(w) {
 
 async function viewHome() {
   page(`<div class="top"><div class="brand">MOVIE NIGHT</div>${who()}</div><div class="loading">Loading…</div>`, "#/");
-  let w, d;
-  try { [w, d] = await Promise.all([api("weekend"), api("home")]); } catch (e) { return showError(e); }
+  let w, d, sh = null, ps = { ok: false, on: false };
+  try { [w, d, sh, ps] = await Promise.all([api("weekend"), api("home"), api("side_home").catch(() => null), pushState()]); } catch (e) { return showError(e); }
   const draw = () => {
     const last = w.last && w.last.my_stars == null ? `<div class="ticket"><div class="body" style="padding:12px 14px"><span class="m" style="font-size:12px;font-weight:700;letter-spacing:2px">LAST WEEKEND · ${esc(poss(w.last.host).toUpperCase())} PICK</span><span class="t">${esc(w.last.title)}</span><span class="m">${w.last.score ? `Family score ${w.last.score} of 5 · ` : ""}You haven't rated it yet</span></div><a class="stub" style="display:flex;align-items:center;justify-content:center" href="#/rate/${w.last.id}">Rate it</a></div>` : "";
     page(`
       <div class="top"><div class="brand">MOVIE NIGHT</div><div class="row" style="gap:6px">${S.me.is_admin ? `<a class="btn gold-outline" style="font-size:14px;padding:0 10px" href="#/admin">Admin${w.admin_pending ? ` · ${w.admin_pending}` : ""}</a>` : ""}${who()}</div></div>
       ${weekendCard(w)}
       ${last}
+      ${comingSection(sh)}
+      ${pushCard(ps)}
       <div class="grid2">
         <a class="btn primary" href="#/find" style="font-size:18px">FIND A MOVIE</a>
         <a class="btn" href="#/lists" style="min-height:52px">My lists</a>
@@ -234,12 +236,15 @@ async function viewHome() {
       <section class="stack">
         <h2>Lately in the family</h2>
         ${d.recent.length ? d.recent.map((r) => ticket(r, { reason: r.quote ? `“${r.quote.text}” ${r.quote.name}` : `Family score ${r.score} of 5`, stubHtml: r.my_stars == null ? `<a class="stub" style="display:flex;align-items:center;justify-content:center" href="#/rate/${r.id}">Rate it</a>` : `<span class="score">${r.score}</span>` })).join("") : `<div class="empty">No reviews yet. After you watch something together, open it and tap “Rate it.”</div>`}
-      </section>`, "#/");
+      </section>
+      <a class="btn link" style="align-self:center" href="#/settings">Settings &amp; notifications</a>`, "#/");
   };
   const reload = async () => { try { w = await api("weekend"); draw(); } catch (e) { showError(e); } };
   draw();
   app.onclick = async (e) => {
     const n = w.night;
+    if (e.target.closest("[data-pushon]")) { if (await turnOnPush()) { ps = { ok: true, on: true }; toast("Notifications on"); draw(); } return; }
+    if (e.target.closest("[data-pushdismiss]")) { safeSet("mn_push_dismissed", "1"); draw(); return; }
     const day = e.target.closest("[data-day]");
     if (day) {
       const cur = new Set(w.my_days ?? []);

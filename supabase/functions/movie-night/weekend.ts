@@ -18,15 +18,15 @@ export function nyTime(date: string, hhmm: string) {
   const guess = new Date(`${date}T${hhmm}:00Z`);
   return new Date(guess.getTime() - offsetMin(guess) * 60000);
 }
-function nyDate(d: Date) {
+export function nyDate(d: Date) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
-function addDays(date: string, n: number) {
+export function addDays(date: string, n: number) {
   const d = new Date(`${date}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
-function weekday(date: string) { return new Date(`${date}T12:00:00Z`).getUTCDay(); }
+export function weekday(date: string) { return new Date(`${date}T12:00:00Z`).getUTCDay(); }
 function upcomingFriday() {
   const today = nyDate(new Date());
   return addDays(today, (5 - weekday(today) + 7) % 7);
@@ -42,7 +42,15 @@ const later = (a: Date, b: Date) => (a > b ? a : b);
 const sooner = (a: Date, b: Date) => (a < b ? a : b);
 
 export function makeWeekend(ctx: any) {
-  const { db, fail, getMovies, kidMap, card, seenNames, nameMap, people, checkPin } = ctx;
+  const { db, fail, getMovies, kidMap, card, seenNames, nameMap, people, checkPin, push } = ctx;
+  const APP = "https://sheageeks-gc.github.io/Movie-night/";
+  const everyone = async (except?: string) => (await people()).map((p: any) => p.id as string).filter((id: string) => id !== except);
+  const whenShort = (isoStr: string) => {
+    const d = new Date(isoStr);
+    const day = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short" }).format(d);
+    const t = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).format(d).replace(":00", "").toLowerCase();
+    return `${day} ${t === "12 pm" ? "noon" : t}`;
+  };
 
   async function setting(key: string, fallback: any = null) {
     const { data } = await db.from("mn_setting").select("value").eq("key", key).maybeSingle();
@@ -104,6 +112,14 @@ export function makeWeekend(ctx: any) {
     const { data, error } = await db.from("mn_night").insert({
       kind: "family", host_id: host, created_by: host, weekend_start: ws, post_by: iso(postBy), status: "open", kid_only: kidOnly,
     }).select("*").single();
+    if (!error && data) {
+      const names = await nameMap();
+      await push.send(await everyone(), {
+        title: `${names.get(host)}'s weekend is next`,
+        body: kidOnly ? "Kid-friendly week. Mark which nights work for you." : "Mark which nights work for you.",
+        url: APP, tag: `open-${data.id}`,
+      });
+    }
     if (error) {
       if (error.code === "23505") {
         const { data: again } = await db.from("mn_night").select("*").eq("kind", "family").eq("weekend_start", ws).neq("status", "cancelled").single();
@@ -130,6 +146,8 @@ export function makeWeekend(ctx: any) {
 
   async function setWinner(n: any, tmdbId: number) {
     await db.from("mn_night").update({ winner_tmdb_id: tmdbId, tie_ids: null, status: "closed" }).eq("id", n.id);
+    const wm = (await getMovies([tmdbId])).get(tmdbId);
+    if (n.starts_at) await push.once(`won:${n.id}`, await everyone(), { title: "Movie night is set", body: `${wm?.title ?? "The movie's picked"}, ${whenShort(n.starts_at)}.`, url: APP });
     const { data: c } = await db.from("mn_choice").select("kid_friendly").eq("night_id", n.id).eq("tmdb_id", tmdbId).maybeSingle();
     const { data: kids } = await db.from("mn_person").select("id").eq("is_kid", true).eq("approved", true);
     for (const k of kids ?? []) {
@@ -174,6 +192,9 @@ export function makeWeekend(ctx: any) {
     await db.from("mn_choice").insert(ids.map((id) => ({ night_id: n.id, tmdb_id: id, why: null, kid_friendly: kidOf(id), posted_by: n.host_id })));
     const patch = { status: "voting", auto_posted: true, starts_at: iso(startsAt), vote_closes_at: iso(closeTime(startsAt)) };
     await db.from("mn_night").update(patch).eq("id", n.id);
+    const names = await nameMap();
+    await push.send([n.host_id], { title: "We posted your 5", body: "The deadline passed, so we used your Family night list. You can swap picks until someone votes.", url: `${APP}#/host` });
+    await push.send(await everyone(n.host_id), { title: `${names.get(n.host_id)}'s 5 are up`, body: `Movie night ${whenShort(patch.starts_at)}. Vote by ${whenShort(patch.vote_closes_at)}.`, url: `${APP}#/vote` });
     return { ...n, ...patch };
   }
 
@@ -185,7 +206,10 @@ export function makeWeekend(ctx: any) {
     const top = Math.max(0, ...counts.values());
     const leaders = top === 0 ? (ch ?? []).map((c: any) => c.tmdb_id) : [...counts.entries()].filter(([, c]) => c === top).map(([id]) => id);
     if (leaders.length === 1) await setWinner(n, leaders[0]);
-    else await db.from("mn_night").update({ status: "closed", tie_ids: leaders }).eq("id", n.id);
+    else {
+      await db.from("mn_night").update({ status: "closed", tie_ids: leaders }).eq("id", n.id);
+      if (n.host_id) await push.once(`tie:${n.id}`, [n.host_id], { title: top ? "It's a tie" : "Nobody voted", body: "You get to pick the movie.", url: APP });
+    }
   }
 
   // Moves the week along: auto-post after the deadline, close the vote, save attendance the next morning.
@@ -316,8 +340,38 @@ export function makeWeekend(ctx: any) {
     return out;
   }
 
+  // Reminders for the 15-minute timer. Also moves the week along without anyone opening the app.
+  async function tick() {
+    const n = await current();
+    const now = Date.now();
+    const names = await nameMap();
+    if (n.status === "open" && n.host_id && n.post_by) {
+      const left = new Date(n.post_by).getTime() - now;
+      if (left > 0 && left < 24 * 3600e3) await push.once(`due:${n.id}:${n.host_id}`, [n.host_id], { title: "Your 5 are due tomorrow", body: `Post your movie night picks by ${whenShort(n.post_by)}.`, url: `${APP}#/host` });
+    }
+    if (n.status === "voting" && n.vote_closes_at) {
+      const left = new Date(n.vote_closes_at).getTime() - now;
+      if (left > 0 && left < 3 * 3600e3) {
+        const { data: v } = await db.from("mn_vote").select("person_id").eq("night_id", n.id);
+        const not = (await everyone()).filter((id) => !(v ?? []).some((x: any) => x.person_id === id));
+        await push.once(`vote-soon:${n.id}`, not, { title: "Voting closes soon", body: `Pick one of ${names.get(n.host_id)}'s 5 by ${whenShort(n.vote_closes_at)}.`, url: `${APP}#/vote` });
+      }
+    }
+    // The morning after: ask whoever came to rate it.
+    const { data: last } = await db.from("mn_night").select("id, winner_tmdb_id, starts_at").eq("kind", "family").eq("status", "done").order("starts_at", { ascending: false }).limit(1);
+    const l = last?.[0];
+    if (l?.winner_tmdb_id && l.starts_at && now - new Date(l.starts_at).getTime() < 3 * 864e5) {
+      const tenAm = nyTime(addDays(nyDate(new Date(l.starts_at)), 1), "10:00").getTime();
+      if (now >= tenAm) {
+        const { data: att } = await db.from("mn_attendance").select("person_id").eq("night_id", l.id).eq("status", "present");
+        const m = (await getMovies([l.winner_tmdb_id])).get(l.winner_tmdb_id);
+        await push.once(`rate:${l.id}`, (att ?? []).map((a: any) => a.person_id), { title: `How was ${m?.title ?? "the movie"}?`, body: "Give it some stars while it's fresh.", url: `${APP}#/rate/${l.winner_tmdb_id}` });
+      }
+    }
+  }
+
   // ---------- actions ----------
-  return async function handle(a: string, body: any, me: Me, req: Request): Promise<any> {
+  const handle = async function handle(a: string, body: any, me: Me, req: Request): Promise<any> {
     switch (a) {
       case "weekend": return await weekendState(me);
 
@@ -338,6 +392,8 @@ export function makeWeekend(ctx: any) {
         if (body.ask_excuse) {
           await db.from("mn_absence_request").delete().eq("night_id", n.id).eq("person_id", me.id).eq("status", "pending");
           await db.from("mn_absence_request").insert({ night_id: n.id, person_id: me.id, reason: String(body.reason ?? "").trim() || null });
+          const { data: admins } = await db.from("mn_person").select("id").eq("is_admin", true);
+          await push.send((admins ?? []).map((x: any) => x.id), { title: `${me.name} can't make movie night`, body: String(body.reason ?? "").trim() || "Asked to be excused.", url: `${APP}#/admin` });
         }
         return { ok: true };
       }
@@ -358,6 +414,10 @@ export function makeWeekend(ctx: any) {
         await db.from("mn_choice").delete().eq("night_id", n.id);
         await db.from("mn_choice").insert(picks.map((p) => ({ night_id: n.id, tmdb_id: Number(p.id), why: (p.why ?? "").trim() || null, kid_friendly: !!p.kid, posted_by: me.id })));
         await db.from("mn_night").update({ status: "voting", starts_at: iso(startsAt), vote_closes_at: iso(closeTime(startsAt)), auto_posted: false }).eq("id", n.id);
+        if (n.status === "open") {
+          const names = await nameMap();
+          await push.send(await everyone(me.id), { title: `${names.get(n.host_id)}'s 5 are up`, body: `Movie night ${whenShort(iso(startsAt))}. Vote by ${whenShort(iso(closeTime(startsAt)))}.`, url: `${APP}#/vote` });
+        }
         return { ok: true };
       }
 
@@ -407,6 +467,7 @@ export function makeWeekend(ctx: any) {
         if (deadline < new Date()) deadline = sooner(new Date(Date.now() + 24 * 3600e3), n.starts_at ? new Date(n.starts_at) : startsAt);
         const { data: mv } = await db.from("mn_move").insert({ night_id: n.id, proposed_by: me.id, starts_at: iso(startsAt), deadline: iso(deadline) }).select("id").single();
         await db.from("mn_move_vote").insert({ move_id: mv.id, person_id: me.id, yes: true });
+        await push.send(await everyone(me.id), { title: "Move movie night?", body: `${me.name} wants to move it to ${whenShort(iso(startsAt))}. Yes or no?`, url: APP });
         return { ok: true };
       }
 
@@ -424,6 +485,7 @@ export function makeWeekend(ctx: any) {
           const startsAt = new Date(mv.starts_at);
           await db.from("mn_night").update({ starts_at: iso(startsAt), vote_closes_at: iso(closeTime(startsAt)) }).eq("id", mv.night_id);
           await db.from("mn_move").update({ status: "passed" }).eq("id", mv.id);
+          await push.send(await everyone(), { title: "Movie night moved", body: `It's now ${whenShort(iso(startsAt))}.`, url: APP });
           return { ok: true, moved: true };
         }
         return { ok: true };
@@ -540,4 +602,5 @@ export function makeWeekend(ctx: any) {
     }
     return undefined;
   };
+  return Object.assign(handle, { tick });
 }
