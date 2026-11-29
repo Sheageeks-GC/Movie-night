@@ -249,9 +249,10 @@ async function listSuggest(me: Me, listId: string) {
       const sm = seedMovies.get(s.id);
       if (!sm) continue;
       sm.recs.forEach((rid, idx) => {
-        if (onList.has(rid) || seen.has(rid)) return;
+        if (onList.has(rid)) return;
         const cur = scores.get(rid);
-        const add = 1 + (20 - idx) / 20;
+        // Seen movies stay in (rewatches are fine); they just rank lower.
+        const add = (1 + (20 - idx) / 20) * (seen.has(rid) ? 0.4 : 1);
         if (cur) cur.score += add; else scores.set(rid, { score: add, why: s.why(sm.title) });
       });
     }
@@ -267,10 +268,13 @@ async function listSuggest(me: Me, listId: string) {
       with_genres: l.lean_genres?.length ? l.lean_genres.join("|") : undefined,
       certification_country: kidInAudience ? "US" : undefined, "certification.lte": kidInAudience ? "PG-13" : undefined,
     });
-    const why = l.lean_after || l.lean_before || l.lean_genres?.length ? "Fits what this list leans toward" : "Well loved, and nobody here has seen it";
-    ranked = ranked.concat((d.results ?? []).filter((r: any) => !onList.has(r.id) && !seen.has(r.id)).slice(0, 20).map((r: any) => ({ id: r.id, why })));
+    const why = l.lean_after || l.lean_before || l.lean_genres?.length ? "Fits what this list leans toward" : "A well-loved pick";
+    const fresh = (d.results ?? []).filter((r: any) => !onList.has(r.id));
+    fresh.sort((a: any, b: any) => Number(seen.has(a.id)) - Number(seen.has(b.id)));
+    ranked = ranked.concat(fresh.slice(0, 20).map((r: any) => ({ id: r.id, why })));
   }
   const movies = await getMovies(ranked.map((r) => r.id));
+  const sn = await seenNames(ranked.map((r) => r.id));
   const km = await kidMap(ranked.map((r) => r.id));
   km.forEach((v, k) => kid.set(k, v));
   const out: ReturnType<typeof card>[] = [];
@@ -278,7 +282,7 @@ async function listSuggest(me: Me, listId: string) {
     const m = movies.get(r.id);
     if (!m) continue;
     if (!fallback && !leanMatches(m, l)) continue;
-    const c = card(m, kid, { reason: r.why });
+    const c = card(m, kid, { reason: r.why, seen_by: sn.get(m.id) ?? [] });
     if (kidInAudience && c.kid_friendly !== true) continue;
     out.push(c);
     if (out.length >= 10) break;
@@ -309,15 +313,16 @@ async function favSuggest(me: Me, kidOnly: boolean) {
     } catch (_) { /* skip a follow TMDB can't return */ }
   }));
   const best = new Map<number, { why: string; pop: number }>();
-  for (const p of pool) if (!seen.has(p.id) && !best.has(p.id)) best.set(p.id, p);
+  for (const p of pool) if (!best.has(p.id)) best.set(p.id, { why: p.why, pop: seen.has(p.id) ? p.pop * 0.3 : p.pop });
   const ids = [...best.entries()].sort((a, b) => b[1].pop - a[1].pop).slice(0, 24).map(([id]) => id);
   const movies = await getMovies(ids);
   const kid = await kidMap(ids);
+  const sn = await seenNames(ids);
   const out: ReturnType<typeof card>[] = [];
   for (const id of ids) {
     const m = movies.get(id);
     if (!m) continue;
-    const c = card(m, kid, { reason: `You like ${best.get(id)!.why}` });
+    const c = card(m, kid, { reason: `You like ${best.get(id)!.why}`, seen_by: sn.get(id) ?? [] });
     if (kidOnly && c.kid_friendly !== true) continue;
     out.push(c);
     if (out.length >= 12) break;

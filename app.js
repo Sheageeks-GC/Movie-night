@@ -89,7 +89,7 @@ function openSeenSheet(tmdbId, title, already = [], onDone) {
     const all = S.people.every((p) => picked.has(p.id));
     bg.innerHTML = `<div class="sheet" role="dialog" aria-label="Who's seen it">
       <h2>Who's seen “${esc(title)}”?</h2>
-      <p class="sub" style="font-size:14px">It stops showing up as a suggestion for them, and everyone can see who's watched it.</p>
+      <p class="sub" style="font-size:14px">Everyone will see who's watched it. It stays on lists and in suggestions, so you can still pick it for a rewatch.</p>
       <div class="wrap">${S.people.map((p) => `<button class="chip ${picked.has(p.id) ? "on" : ""}" data-pp="${p.id}" aria-pressed="${picked.has(p.id)}">${picked.has(p.id) ? "✓ " : ""}${esc(p.id === S.me.id ? "Me" : p.name)}</button>`).join("")}</div>
       <button class="btn" data-all>${all ? "Just me" : "Everyone's seen it"}</button>
       <button class="btn primary" data-save>SAVE</button>
@@ -158,7 +158,6 @@ document.addEventListener("click", (e) => {
     const line = t?.querySelector(".seenline");
     const already = (line?.textContent || "").replace(/^Seen by /, "").split(", ").filter(Boolean).map((n) => (n === "you" ? S.me.name : n));
     openSeenSheet(Number(seen.dataset.seenit), seen.dataset.title, already, (names) => {
-      if (t && t.closest("[data-hide-seen]")) { t.remove(); return; }
       if (line) line.textContent = seenText(names);
       if (names.includes(S.me.name)) { seen.classList.add("on"); seen.textContent = "✓ Seen"; }
     });
@@ -457,7 +456,7 @@ async function viewLists(listId) {
       </section>
       <section class="stack">
         <h2>Suggested for ${esc(cur.is_family || !cur.watching_with.length ? "this list" : `you and ${cur.watching_with.map((w) => w.name).join(" & ")}`)}</h2>
-        ${suggest === null ? `<div class="loading">Finding suggestions…</div>` : suggest.suggestions.length ? `<div class="stack" data-hide-seen>${suggest.suggestions.map((c) => ticket(c, { addHtml: `<button class="stub-btn" data-suggest-add="${c.id}">+ Add</button>` })).join("")}</div>` : `<div class="empty">Add a few movies you both like, or set what this list leans toward, and suggestions show up here.</div>`}
+        ${suggest === null ? `<div class="loading">Finding suggestions…</div>` : suggest.suggestions.length ? `<div class="stack">${suggest.suggestions.map((c) => ticket(c, { addHtml: `<button class="stub-btn" data-suggest-add="${c.id}">+ Add</button>` })).join("")}</div>` : `<div class="empty">Add a few movies you both like, or set what this list leans toward, and suggestions show up here.</div>`}
         ${suggest?.kid_only ? `<p class="sub" style="font-size:14px">Only kid-friendly movies, since a kid is on this list.</p>` : ""}
       </section>
     `, "#/lists");
@@ -590,7 +589,7 @@ async function viewFavorites() {
     page(`
       <div class="top">${back()}${who()}</div>
       <h1>Favorites</h1>
-      <p class="sub">Directors, actors and studios you like. Their other movies show up below, skipping anything you've seen.</p>
+      <p class="sub">Directors, actors and studios you like. Their other movies show up below, with ones you haven't seen first.</p>
       <div class="grid2" role="tablist">
         <button class="btn ${kind === "person" ? "on" : ""}" data-kind="person" role="tab" aria-selected="${kind === "person"}">Person</button>
         <button class="btn ${kind === "studio" ? "on" : ""}" data-kind="studio" role="tab" aria-selected="${kind === "studio"}">Studio</button>
