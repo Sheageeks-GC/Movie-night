@@ -1,6 +1,7 @@
 // Shea Movie Night — the one server function the app talks to.
 // Holds the TMDB key, checks PIN sessions, and reads/writes the mn_* tables.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { makeWeekend } from "./weekend.ts";
 
 const db = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -500,6 +501,8 @@ async function tally() {
   return [...t.entries()].map(([id, count]) => ({ name: names.get(id), count })).sort((a, b) => b.count - a.count);
 }
 
+const weekend = makeWeekend({ db, fail, getMovies, kidMap, card, seenNames, nameMap, people, checkPin, hashPin });
+
 // ---------- router ----------
 async function handle(req: Request) {
   const body = await req.json().catch(() => ({}));
@@ -585,6 +588,12 @@ async function handle(req: Request) {
       if (!me.is_admin) fail(403, "Only Dad can change that.");
       if (body.value === null) await db.from("mn_kid_override").delete().eq("tmdb_id", body.id);
       else await db.from("mn_kid_override").upsert({ tmdb_id: body.id, kid_friendly: !!body.value, set_by: me.id, set_at: new Date().toISOString() });
+      // Dad's call also applies to any weekend picks that are still being voted on.
+      if (body.value !== null) {
+        const { data: live } = await db.from("mn_night").select("id").in("status", ["open", "voting"]);
+        const ids = (live ?? []).map((n) => n.id);
+        if (ids.length) await db.from("mn_choice").update({ kid_friendly: !!body.value }).eq("tmdb_id", body.id).in("night_id", ids);
+      }
       return { ok: true };
     }
 
@@ -656,7 +665,11 @@ async function handle(req: Request) {
     }
     case "reviews": return { results: await reviewsFeed(me, body.sort ?? "new"), tally: await tally() };
 
-    default: fail(400, "Unknown action.");
+    default: {
+      const out = await weekend(a, body, me, req);
+      if (out === undefined) fail(400, "Unknown action.");
+      return out;
+    }
   }
 }
 

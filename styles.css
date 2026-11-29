@@ -72,8 +72,8 @@ label.field .input { letter-spacing: 0; font-weight: 400; }
 .follow-chip { display: inline-flex; align-items: center; border: 1px solid var(--gold); }
 .follow-chip a, .follow-chip span { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px 0 12px; color: var(--cream); font-weight: 600; font-size: 15px; }
 
-nav.tabs { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
-nav.tabs a { display: flex; align-items: center; justify-content: center; min-height: 54px; border-top: 3px solid transparent; color: var(--muted); font-size: 14px; font-weight: 700; letter-spacing: .5px; }
+nav.tabs { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-top: 1px solid var(--line); background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
+nav.tabs a { display: flex; align-items: center; justify-content: center; min-height: 54px; border-top: 3px solid transparent; color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .5px; }
 nav.tabs a[aria-current="page"] { border-top-color: var(--gold); color: var(--gold); }
 
 .keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -108,3 +108,4 @@ nav.tabs a[aria-current="page"] { border-top-color: var(--gold); color: var(--go
 .stub-btn.on { background: var(--gold); }
 .seenline:empty { display: none; }
 .seenline { color: #7A5B00; font-weight: 600; }
+.x[disabled] { opacity: .3; }

@@ -21,7 +21,7 @@ async function api(action, data = {}) {
   });
   const out = await res.json().catch(() => ({ error: "Couldn't reach the server." }));
   if (res.status === 401 && action !== "login") { signOut(); throw new Error(out.error || "Please sign in."); }
-  if (!res.ok) throw new Error(out.error || "Something went wrong.");
+  if (!res.ok) { const err = new Error(out.error || "Something went wrong."); err.status = res.status; throw err; }
   return out;
 }
 
@@ -34,7 +34,7 @@ function toast(msg) {
 function showError(e) { toast(e.message || String(e)); }
 
 // ---------- shared bits ----------
-const TABS = [["#/", "HOME"], ["#/find", "FIND"], ["#/lists", "MY LISTS"], ["#/reviews", "REVIEWS"]];
+const TABS = [["#/", "HOME"], ["#/vote", "VOTE"], ["#/find", "FIND"], ["#/lists", "MY LISTS"], ["#/reviews", "REVIEWS"]];
 function tabs(active) {
   return `<nav class="tabs" aria-label="Main">${TABS.map(([h, l]) => `<a href="${h}" ${active === h ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
 }
@@ -217,31 +217,7 @@ async function viewSignIn() {
 }
 function signOut() { S.token = null; S.me = null; safeSet("mn_token", null); location.hash = "#/signin"; }
 
-// ---------- home ----------
-async function viewHome() {
-  page(`<div class="top"><div class="brand">MOVIE NIGHT</div>${who()}</div><div class="loading">Loading…</div>`, "#/");
-  let d; try { d = await api("home"); } catch (e) { return showError(e); }
-  page(`
-    <div class="top"><div class="brand">MOVIE NIGHT</div>${who()}</div>
-    <div class="marquee"><div>
-      <h2>THE SHEA FAMILY</h2>
-      <div class="big">Movie Night</div>
-      <div style="color:var(--gold);font-weight:600">Weekend hosting and voting come next</div>
-    </div></div>
-    <div class="grid2">
-      <a class="btn primary" href="#/find" style="font-size:18px">FIND A MOVIE</a>
-      <a class="btn" href="#/lists" style="min-height:52px">My lists</a>
-    </div>
-    <section class="stack">
-      <div class="row" style="justify-content:space-between"><h2>Your lists</h2><a class="btn link" href="#/lists/new">+ New list</a></div>
-      <div class="scroll">${d.lists.map((l) => `<a class="chip" style="display:inline-flex;align-items:center" href="#/lists/${l.id}">${esc(l.name)} · ${l.count}</a>`).join("")}</div>
-    </section>
-    <section class="stack">
-      <h2>Lately in the family</h2>
-      ${d.recent.length ? d.recent.map((r) => ticket(r, { reason: r.quote ? `“${r.quote.text}” ${r.quote.name}` : `Family score ${r.score} of 5`, stubHtml: r.my_stars == null ? `<a class="stub" style="display:flex;align-items:center;justify-content:center" href="#/rate/${r.id}">Rate it</a>` : `<span class="score">${r.score}</span>` })).join("") : `<div class="empty">No reviews yet. After you watch something together, open it and tap “Rate it.”</div>`}
-    </section>
-  `, "#/");
-}
+// Home lives in weekend.js.
 
 // ---------- find ----------
 const MOODS = [["laugh", "Make us laugh"], ["adventure", "Big adventure"], ["edge", "Edge of our seats"], ["feelgood", "Feel-good"], ["spooky", "Spooky, not too scary"], ["heads", "Mess with our heads"]];
@@ -714,7 +690,7 @@ async function viewReviews() {
 
 // ---------- router ----------
 async function route() {
-  app.onclick = null; app.oninput = null; app.onsubmit = null;
+  app.onclick = null; app.oninput = null; app.onsubmit = null; app.onchange = null;
   const h = location.hash || "#/";
   if (!S.token || h === "#/signin") return viewSignIn();
   if (!S.me) {
@@ -735,6 +711,13 @@ async function route() {
       case "favorites": return viewFavorites();
       case "studio": return viewStudio(parts[1]);
       case "reviews": return viewReviews();
+      case "vote": return viewVote();
+      case "host": return viewHost();
+      case "attendance": return viewAttendance(parts[1]);
+      case "admin":
+        if (parts[1] === "order") return viewOrder();
+        if (parts[1] === "people") return viewPeople();
+        return viewAdmin();
       default: location.hash = "#/";
     }
   } catch (e) { showError(e); }
