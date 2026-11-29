@@ -1,5 +1,5 @@
 // Keeps the app shell available so it opens fast from the home screen.
-const CACHE = "mn-shell-v5";
+const CACHE = "mn-shell-v6";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "weekend.js", "side.js", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
